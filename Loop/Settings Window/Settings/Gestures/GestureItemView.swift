@@ -215,7 +215,7 @@ struct GestureItemView: View {
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                         }
-                        .buttonStyle(LuminareIconButtonStyle(isActive: isConfiguringCustom))
+                        .buttonStyle(.luminareIcon(isActive: isConfiguringCustom))
                         .luminareModal(isPresented: $isConfiguringCustom) {
                             if resolvedAction.direction == .custom {
                                 CustomActionConfigurationView(
@@ -241,7 +241,7 @@ struct GestureItemView: View {
                         } label: {
                             Image(systemName: "repeat")
                         }
-                        .buttonStyle(LuminareIconButtonStyle(isActive: isConfiguringCycle))
+                        .buttonStyle(.luminareIcon(isActive: isConfiguringCycle))
                         .luminareModal(isPresented: $isConfiguringCycle) {
                             CycleActionConfigurationView(
                                 action: actionBinding,
