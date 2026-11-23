@@ -180,22 +180,24 @@ struct UpdateView: View {
             Button {
                 Updater.shared.dismissWindow()
             } label: {
-                Text(updater.installState.isFailure ? "Try Again Later" : "Remind Me Later")
-                    .contentTransition(.numericText())
-                    .padding(.trailing, 4)
-                    .luminareToolTip(attachedTo: .topTrailing, hidden: updater.installState.errorDescription == nil) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.secondary)
-                                .padding(4)
+                HStack(spacing: 6) {
+                    Text(updater.installState.isFailure ? "Try Again Later" : "Remind Me Later")
+                        .contentTransition(.numericText())
+                    if updater.installState.errorDescription != nil {
+                        LuminareToolTip(systemImage: "exclamationmark.triangle.fill") {
+                            HStack(spacing: 4) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .padding(4)
 
-                            Text(updater.installState.errorDescription ?? "")
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: 300, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
+                                Text(updater.installState.errorDescription ?? "")
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: 300, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                        .padding(12)
                     }
+                }
             }
             .disabled(updater.installState == .installing || updater.installState == .readyToRestart)
 
