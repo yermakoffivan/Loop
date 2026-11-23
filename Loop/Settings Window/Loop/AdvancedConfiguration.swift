@@ -26,7 +26,7 @@ final class AdvancedConfigurationModel: ObservableObject {
 
     @Published private(set) var isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published private(set) var isAccessibilityAccessGranted = AccessibilityManager.shared.isGranted
-    @Published private(set) var commandLineToolInstallStatus: CommandLineToolInstaller.Status = .notInstalled
+    @Published private(set) var commandLineToolInstallStatus: CommandLineToolStatus = .notInstalled
     @Published private(set) var isCommandLineToolOperationInProgress = false
     @Published private(set) var commandLineToolError: CommandLineToolError?
 
@@ -193,7 +193,7 @@ final class AdvancedConfigurationModel: ObservableObject {
 
     func refreshCommandLineToolInstallStatus() {
         do {
-            commandLineToolInstallStatus = try commandLineToolInstaller.status()
+            commandLineToolInstallStatus = try CommandLineToolStatus.current()
         } catch {
             log.error("Error checking CLI installation status: \(error.localizedDescription)")
             commandLineToolInstallStatus = .blocked

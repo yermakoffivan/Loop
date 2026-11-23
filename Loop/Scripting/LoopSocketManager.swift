@@ -21,9 +21,8 @@ final class LoopSocketManager {
     static let shared = LoopSocketManager()
 
     private let socketPath = LoopSocketPath.path
-    private let commandLineToolInstaller = CommandLineToolInstaller()
 
-    /// Only touched by `start()` and `shutdown()`, which run on the main thread
+    /// Only touched by `start()` and `shutdown()`, which run on the main actor
     private var listener: DispatchSourceRead?
     /// The socket file this instance bound, so shutting down never removes a newer instance's socket
     private var boundSocketFile: (device: dev_t, inode: ino_t)?
@@ -41,12 +40,15 @@ final class LoopSocketManager {
     )
 
     private static let maxRequestSize = 4096
+    /// Connections waiting to be accepted. Each one is handled straight away, so a few is plenty.
+    private static let listenBacklog: Int32 = 5
     /// The CLI sends its request right after connecting and reads the response straight away,
     /// so this only has to cover a stalled client
     private static let clientTimeout: Duration = .seconds(5)
 
     private init() {}
 
+    @MainActor
     func start() {
         guard listener == nil else { return }
 
@@ -83,7 +85,7 @@ final class LoopSocketManager {
             boundSocketFile = (socketFile.st_dev, socketFile.st_ino)
         }
 
-        guard listen(serverFD, 5) == 0 else {
+        guard listen(serverFD, Self.listenBacklog) == 0 else {
             log.error("Failed to listen on socket: \(LoopSocketIO.errnoDescription())")
             close(serverFD)
             unlink(socketPath)
@@ -106,6 +108,7 @@ final class LoopSocketManager {
         log.info("Listening on \(socketPath)")
     }
 
+    @MainActor
     func shutdown() {
         listener?.cancel()
         listener = nil
@@ -190,9 +193,9 @@ final class LoopSocketManager {
     }
 
     private func commandLineToolRejectionReason() -> String? {
-        let status: CommandLineToolInstaller.Status
+        let status: CommandLineToolStatus
         do {
-            status = try commandLineToolInstaller.status()
+            status = try CommandLineToolStatus.current()
         } catch {
             return "Couldn’t check \(PrivilegedHelperConstants.commandLineToolSymlinkURL.path): \(error.localizedDescription)"
         }
