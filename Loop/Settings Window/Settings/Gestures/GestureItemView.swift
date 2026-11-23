@@ -13,9 +13,11 @@ struct GestureItemView: View {
     @Environment(\.luminareAnimation) private var luminareAnimation
     @Environment(\.luminareSectionHorizontalPadding) private var horizontalPadding
 
+    // Redraws when what it links to changes
     @Default(.keybinds) private var keybinds
     @Default(.gestures) private var gestures
     @Default(.radialMenuActions) private var radialMenuActions
+    @Default(.enableRadialMenuCustomization) private var enableRadialMenuCustomization
 
     @State private var gesture: GestureBinding
     @Binding private var externalGesture: GestureBinding
@@ -35,96 +37,59 @@ struct GestureItemView: View {
     }
 
     private var resolvedAction: WindowAction? {
-        switch gesture.action {
-        case .radialMenuActions:
-            nil
-        case let .singleAction(actionType):
-            actionType.resolvedAction(with: linkResolver)
-        }
+        gesture.bindingTarget?.resolvedAction(with: linkResolver)
     }
 
     private var linkResolver: BindingLinkResolver {
-        BindingLinkResolver(keybinds: keybinds, gestures: gestures, radialMenuActions: radialMenuActions)
+        .current
     }
 
     private var link: BindingLink? {
-        if case let .singleAction(actionType) = gesture.action {
-            return actionType.link
-        }
-        return nil
+        gesture.bindingTarget?.link
+    }
+
+    /// What it runs, which a gesture that opens the radial menu doesn't change
+    private var target: Binding<BindingTarget> {
+        Binding(
+            get: { gesture.bindingTarget ?? .action(WindowAction(.noAction)) },
+            set: { gesture.bindingTarget = $0 }
+        )
     }
 
     private var pickerSelection: Binding<ActionPickerView.Item> {
         Binding(
-            get: {
-                if case let .singleAction(actionType) = gesture.action {
-                    return actionType.pickerItem
-                }
-                return .direction(.noAction)
-            },
-            set: { newValue in
-                // A linked gesture changes the binding it links to, and is unlinked with its link button
-                if case let .direction(direction) = newValue {
-                    if let link, BindingLinkResolver.save(direction, through: link) {
-                        // Leave it unchanged
-                    } else {
-                        gesture.action = .singleAction(.init(newValue))
-                    }
-                    configure(direction)
-                } else {
-                    gesture.action = .singleAction(.init(newValue))
-                }
+            get: { target.wrappedValue.pickerItem(with: linkResolver) },
+            set: { item in
+                guard let direction = target.wrappedValue.pick(item) else { return }
+                isConfiguringCustom = direction.isCustomizable
+                isConfiguringCycle = direction == .cycle
             }
         )
-    }
-
-    private func configure(_ direction: WindowDirection) {
-        if direction.isCustomizable {
-            isConfiguringCustom = true
-        }
-        if direction == .cycle {
-            isConfiguringCycle = true
-        }
-    }
-
-    private func unlink() {
-        guard let link else {
-            return
-        }
-
-        gesture.action = .singleAction(.custom((linkResolver.action(for: link) ?? WindowAction(.noAction)).detached()))
     }
 
     private var actionBinding: Binding<WindowAction> {
         Binding(
-            get: {
-                resolvedAction ?? .init(.noAction)
-            },
-            set: { newAction in
-                if let link {
-                    BindingLinkResolver.save(newAction, through: link)
-                } else if case .singleAction = gesture.action {
-                    gesture.action = .singleAction(.custom(newAction))
-                }
-            }
+            get: { target.wrappedValue.editableAction(with: linkResolver) ?? WindowAction(.noAction) },
+            set: { target.wrappedValue.saveEdited($0) }
         )
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        BindingRow {
             actionSelection
-                .frame(maxWidth: .infinity, alignment: .leading)
+        } trailing: {
+            HStack(spacing: 8) {
+                if hasConflict || overridesRadialMenu {
+                    LuminareToolTip(
+                        image: hasConflict ? Image(systemName: "exclamationmark.triangle.fill") : Image(.handDrawFillBadge),
+                        text: hasConflict
+                            ? String(localized: "Another gesture is set up the same way.", comment: "Tooltip shown on a conflicting gesture in settings")
+                            : String(localized: "Takes priority over the radial menu.", comment: "Tooltip shown on a gesture in settings that overrides one direction of a radial menu gesture using the same finger count")
+                    )
+                }
 
-            if hasConflict || overridesRadialMenu {
-                LuminareToolTip(
-                    image: hasConflict ? Image(systemName: "exclamationmark.triangle.fill") : Image(.handDrawFillBadge),
-                    text: hasConflict
-                        ? String(localized: "Another gesture is set up the same way.", comment: "Tooltip shown on a conflicting gesture in settings")
-                        : String(localized: "Takes priority over the radial menu.", comment: "Tooltip shown on a gesture in settings that overrides one direction of a radial menu gesture using the same finger count")
-                )
+                gestureConfiguration
             }
-
-            gestureConfiguration
         }
         .padding(.horizontal, 12)
         .onChange(of: gesture) { externalGesture = $0 }
@@ -141,7 +106,7 @@ struct GestureItemView: View {
                 shouldHideAnchor: true,
                 shouldAnimate: false
             ) {
-                ActionPickerView(selection: pickerSelection, owner: BindingLink(.gesture, id: gesture.id))
+                ActionPickerView(selection: pickerSelection, owner: gesture.identity)
                     .frame(width: 300, height: 300)
             }
             .onChange(of: isActionPickerPresented) { _ in
@@ -218,21 +183,8 @@ struct GestureItemView: View {
                         Text(String(localized: "Radial Menu", comment: "Label shown for a gesture configured to open the radial menu"))
                             .fontWeight(.regular)
                             .lineLimit(1)
-                    } else if let action = resolvedAction {
-                        IconView(action: action)
-
-                        Text(action.getName())
-                            .fontWeight(.regular)
-                            .lineLimit(1)
                     } else {
-                        // A single action only fails to resolve when its linked keybind was removed
-                        Image(systemName: "bolt.horizontal.fill")
-                            .foregroundStyle(.secondary)
-
-                        Text("Linked keybind not found")
-                            .fontWeight(.regular)
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
+                        BindingActionLabel(action: resolvedAction, link: link)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,7 +204,7 @@ struct GestureItemView: View {
             }
 
             if let link {
-                BindingLinkBadge(kind: link.kind, unlink: unlink)
+                BindingLinkBadge(kind: link.kind) { target.wrappedValue.unlink(with: linkResolver) }
             }
 
             Group {
@@ -263,7 +215,7 @@ struct GestureItemView: View {
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LuminareIconButtonStyle(isActive: isConfiguringCustom))
                         .luminareModal(isPresented: $isConfiguringCustom) {
                             if resolvedAction.direction == .custom {
                                 CustomActionConfigurationView(
@@ -289,7 +241,7 @@ struct GestureItemView: View {
                         } label: {
                             Image(systemName: "repeat")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LuminareIconButtonStyle(isActive: isConfiguringCycle))
                         .luminareModal(isPresented: $isConfiguringCycle) {
                             CycleActionConfigurationView(
                                 action: actionBinding,
@@ -303,7 +255,6 @@ struct GestureItemView: View {
                 }
             }
             .font(.title3)
-            .foregroundStyle(.secondary)
         }
     }
 }

@@ -54,14 +54,4 @@ enum LoopAutomationIdentity {
         }
         return "\(id)-\(suffix)"
     }
-
-    /// Gives each stem the first free id, in order, so earlier rows keep the plain stem
-    static func uniqueIDs(for stems: [String]) -> [String] {
-        var taken: Set<String> = []
-        return stems.map { stem in
-            let id = nextFreeID(stem, taken: taken)
-            taken.insert(id)
-            return id
-        }
-    }
 }

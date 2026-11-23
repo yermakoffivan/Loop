@@ -16,12 +16,12 @@ struct RadialMenuActionsGuide: View {
 
     @Default(.radialMenuActions) private var radialMenuActions
 
-    private var radialActions: [RadialMenuAction] {
+    private var radialActions: [RadialMenuBinding] {
         Array(radialMenuActions.dropLast())
     }
 
-    private var centerAction: RadialMenuAction {
-        radialMenuActions.last ?? .custom(.init(.noAction))
+    private var centerAction: RadialMenuBinding {
+        radialMenuActions.last ?? RadialMenuBinding()
     }
 
     private var activeAction: WindowAction {
@@ -38,7 +38,7 @@ struct RadialMenuActionsGuide: View {
 
     var body: some View {
         ZStack {
-            if let centerResolved = centerAction.resolved {
+            if let centerResolved = centerAction.resolvedAction(with: .current) {
                 actionButton(
                     action: centerResolved,
                     isActive: centerResolved == activeAction
@@ -54,7 +54,7 @@ struct RadialMenuActionsGuide: View {
 
             RadialLayout {
                 ForEach(radialActions, id: \.id) { action in
-                    if let resolved = action.resolved {
+                    if let resolved = action.resolvedAction(with: .current) {
                         actionButton(
                             action: resolved,
                             isActive: resolved == activeAction

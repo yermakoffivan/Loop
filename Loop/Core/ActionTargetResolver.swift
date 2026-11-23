@@ -70,7 +70,6 @@ enum ActionTargetResolver {
 
         return .init(
             .custom,
-            keybind: [],
             name: screenSwitchingCustomActionName,
             unit: .percentage,
             width: proportionalSize.width * 100,

@@ -100,6 +100,11 @@ struct LoopCommandRunner {
                 return .failure(.failed, message: "\(target) doesn’t run an action")
             }
 
+            // Keeps the id it was called by, so the same call keeps finding it after it's renamed
+            if let id = binding.id {
+                BindingStore.keep(id, for: binding.identity)
+            }
+
             return await run(action, target: target, params: params)
         }
     }
@@ -207,7 +212,7 @@ struct LoopCommandRunner {
     /// The action after a cycle's screen switching action, unless it switches screens too, which keybinds also stop at
     private static func cycleAction(after action: WindowAction, in cycle: WindowAction) -> WindowAction? {
         guard cycle.direction == .cycle,
-              let actions = cycle.cycle,
+              let actions = cycle.cycleActions,
               let index = actions.firstIndex(where: { $0.id == action.id })
         else {
             return nil

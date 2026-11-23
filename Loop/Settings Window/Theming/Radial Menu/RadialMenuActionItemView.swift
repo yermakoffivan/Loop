@@ -10,12 +10,14 @@ import Luminare
 import SwiftUI
 
 struct RadialMenuActionItemView: View {
+    // Redraws when what it links to changes
     @Default(.keybinds) private var keybinds
     @Default(.gestures) private var gestures
     @Default(.radialMenuActions) private var radialMenuActions
+    @Default(.enableRadialMenuCustomization) private var enableRadialMenuCustomization
 
-    @State private var action: RadialMenuAction
-    @Binding private var externalAction: RadialMenuAction
+    @State private var action: RadialMenuBinding
+    @Binding private var externalAction: RadialMenuBinding
     private let moveUp: () -> ()
     private let moveDown: () -> ()
 
@@ -24,7 +26,7 @@ struct RadialMenuActionItemView: View {
     @State private var isConfiguringCycle = false
 
     init(
-        _ action: Binding<RadialMenuAction>,
+        _ action: Binding<RadialMenuBinding>,
         moveUp: @escaping () -> (),
         moveDown: @escaping () -> ()
     ) {
@@ -35,70 +37,35 @@ struct RadialMenuActionItemView: View {
     }
 
     private var linkResolver: BindingLinkResolver {
-        BindingLinkResolver(keybinds: keybinds, gestures: gestures, radialMenuActions: radialMenuActions)
+        .current
     }
 
     private var resolvedAction: WindowAction? {
-        action.type.resolvedAction(with: linkResolver)
+        action.target.resolvedAction(with: linkResolver)
     }
 
     private var actionBinding: Binding<WindowAction> {
         Binding(
-            get: {
-                resolvedAction ?? .init(.noAction)
-            },
-            set: { newAction in
-                if let link = action.type.link {
-                    BindingLinkResolver.save(newAction, through: link)
-                } else {
-                    action.type = .custom(newAction)
-                }
-            }
+            get: { action.target.editableAction(with: linkResolver) ?? WindowAction(.noAction) },
+            set: { action.target.saveEdited($0) }
         )
     }
 
     private var pickerSelection: Binding<ActionPickerView.Item> {
         Binding(
-            get: { action.type.pickerItem },
+            get: { action.target.pickerItem(with: linkResolver) },
             set: { item in
-                // A linked radial menu action changes the binding it links to, and is unlinked with its link button
-                if case let .direction(direction) = item {
-                    if let link = action.type.link, BindingLinkResolver.save(direction, through: link) {
-                        // Leave it unchanged
-                    } else {
-                        action.type = .init(item)
-                    }
-                    configure(direction)
-                } else {
-                    action.type = .init(item)
-                }
+                guard let direction = action.target.pick(item) else { return }
+                isConfiguringCustom = direction.isCustomizable
+                isConfiguringCycle = direction == .cycle
             }
         )
     }
 
-    private func configure(_ direction: WindowDirection) {
-        if direction.isCustomizable {
-            isConfiguringCustom = true
-        }
-        if direction == .cycle {
-            isConfiguringCycle = true
-        }
-    }
-
-    private func unlink() {
-        guard let link = action.type.link else {
-            return
-        }
-
-        action.type = .custom((linkResolver.action(for: link) ?? WindowAction(.noAction)).detached())
-    }
-
     var body: some View {
-        // The default 8 points of spacing and the action button's own 4 points of padding make 12, as between the controls
-        HStack(spacing: 8) {
+        BindingRow {
             actionSelection
-                .frame(maxWidth: .infinity, alignment: .leading)
-
+        } trailing: {
             HStack(spacing: 8) {
                 Button(action: moveUp) {
                     Image(systemName: "arrow.up")
@@ -134,7 +101,7 @@ struct RadialMenuActionItemView: View {
                 shouldHideAnchor: true,
                 shouldAnimate: false
             ) {
-                ActionPickerView(selection: pickerSelection, owner: BindingLink(.radialMenu, id: action.id))
+                ActionPickerView(selection: pickerSelection, owner: action.identity)
                     .frame(width: 300, height: 300)
             }
             .onChange(of: isActionPickerPresented) { _ in
@@ -149,25 +116,9 @@ struct RadialMenuActionItemView: View {
             Button {
                 isActionPickerPresented.toggle()
             } label: {
-                HStack(spacing: 8) {
-                    if let action = resolvedAction {
-                        IconView(action: action)
-
-                        Text(action.getName())
-                            .fontWeight(.regular)
-                            .lineLimit(1)
-                    } else {
-                        Image(systemName: "bolt.horizontal.fill")
-                            .foregroundStyle(.secondary)
-
-                        Text("Linked keybind not found")
-                            .fontWeight(.regular)
-                            .lineLimit(1)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+                BindingActionLabel(action: resolvedAction, link: action.target.link)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
             }
             .luminareContentSize(contentMode: .fit, hasFixedHeight: true, isCompressible: true)
             .luminareRoundingBehavior(top: true, bottom: true)
@@ -181,8 +132,8 @@ struct RadialMenuActionItemView: View {
                 LuminareToolTip(systemImage: "info.circle.fill", text: info)
             }
 
-            if let link = action.type.link {
-                BindingLinkBadge(kind: link.kind, unlink: unlink)
+            if let link = action.target.link {
+                BindingLinkBadge(kind: link.kind) { action.target.unlink(with: linkResolver) }
             }
 
             Group {
@@ -193,7 +144,7 @@ struct RadialMenuActionItemView: View {
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LuminareIconButtonStyle(isActive: isConfiguringCustom))
                         .luminareModal(isPresented: $isConfiguringCustom) {
                             if resolvedAction.direction == .custom {
                                 CustomActionConfigurationView(
@@ -219,7 +170,7 @@ struct RadialMenuActionItemView: View {
                         } label: {
                             Image(systemName: "repeat")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LuminareIconButtonStyle(isActive: isConfiguringCycle))
                         .luminareModal(isPresented: $isConfiguringCycle) {
                             CycleActionConfigurationView(
                                 action: actionBinding,
@@ -233,7 +184,6 @@ struct RadialMenuActionItemView: View {
                 }
             }
             .font(.title3)
-            .foregroundStyle(.secondary)
         }
     }
 }

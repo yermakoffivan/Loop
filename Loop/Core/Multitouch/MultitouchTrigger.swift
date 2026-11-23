@@ -48,7 +48,7 @@ final class MultitouchTrigger {
     /// Later pinch repeats are this far apart. The first action fires sooner.
     let magnifyStepSize: CGFloat = 0.2
 
-    var radialMenuActions = RadialMenuAction.userConfiguredActions
+    var radialMenuActions = RadialMenuBinding.userConfigured
 
     private static let failedToResolveKeybindAction: WindowAction = .init(.noAction)
 
@@ -71,7 +71,7 @@ final class MultitouchTrigger {
         isStarted = true
 
         rebuildRecognizers()
-        radialMenuActions = RadialMenuAction.userConfiguredActions
+        radialMenuActions = RadialMenuBinding.userConfigured
 
         gesturesObservationTask = Task { [weak self] in
             // Watch keybinds too, so gestures referencing a deleted keybind stay in sync.
@@ -84,7 +84,7 @@ final class MultitouchTrigger {
         radialMenuActionsObservationTask = Task { [weak self] in
             for await _ in Defaults.updates(.enableRadialMenuCustomization, .radialMenuActions, initial: false) {
                 guard !Task.isCancelled, let self else { break }
-                radialMenuActions = RadialMenuAction.userConfiguredActions
+                radialMenuActions = RadialMenuBinding.userConfigured
             }
         }
     }
@@ -487,19 +487,19 @@ extension MultitouchTrigger {
 
     func triggerRadialMenuAction(
         at index: Int,
-        from actions: ArraySlice<RadialMenuAction>,
+        from actions: ArraySlice<RadialMenuBinding>,
         reverse: Bool = false,
         canAdvanceCycle: Bool = true
     ) {
         guard actions.indices.contains(index) else { return }
         let action = actions[index]
 
-        changeAction(resolve(action.type), reverse: reverse, canAdvanceCycle: canAdvanceCycle)
+        changeAction(resolve(action), reverse: reverse, canAdvanceCycle: canAdvanceCycle)
     }
 
     func resolvedWindowAction(from gesture: GestureBinding) -> WindowAction? {
-        guard case let .singleAction(actionType) = gesture.action else { return nil }
-        return resolve(actionType)
+        guard gesture.bindingTarget != nil else { return nil }
+        return resolve(gesture)
     }
 
     func triggerSingleAction(from gesture: GestureBinding, reverse: Bool = false, canAdvanceCycle: Bool = true) {
@@ -516,11 +516,11 @@ extension MultitouchTrigger {
         }
     }
 
-    private func resolve(_ type: RadialMenuAction.ActionType) -> WindowAction {
-        if let action = type.resolvedAction(with: windowActionCache.linkResolver) {
+    private func resolve(_ binding: some ActionBinding) -> WindowAction {
+        if let action = binding.resolvedAction(with: windowActionCache.linkResolver) {
             return action
         }
-        log.warn("Gesture links to \(type.link.map(String.init(describing:)) ?? "a binding") that no longer exists")
+        log.warn("Gesture links to \(binding.bindingTarget?.link.map(String.init(describing:)) ?? "a binding") that no longer exists")
         return Self.failedToResolveKeybindAction
     }
 }

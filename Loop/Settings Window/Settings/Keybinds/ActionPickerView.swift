@@ -10,15 +10,16 @@ import Luminare
 import SwiftUI
 
 /// Picks an action for a keybind, gesture or radial menu action, or a link to another one of those.
-/// Leaves out links that would loop back to `owner`, the binding being edited.
+/// Leaves out links that would loop back to `owner`, the binding being edited, if it isn't a cycle step.
 struct ActionPickerView: View {
     enum Item: Hashable, Identifiable {
         case direction(WindowDirection)
-        case link(BindingLink)
+        case binding(BindingIdentity)
 
         var id: Self { self }
     }
 
+    // Redraws when what it links to changes
     @Default(.keybinds) private var keybinds
     @Default(.gestures) private var gestures
     @Default(.radialMenuActions) private var radialMenuActions
@@ -29,54 +30,59 @@ struct ActionPickerView: View {
     @FocusState private var isSearchFocused: Bool
 
     @Binding private var selection: Item
-    private let owner: BindingLink
+    private let owner: BindingIdentity?
+    private let isInCycle: Bool
 
-    init(selection: Binding<Item>, owner: BindingLink) {
+    /// - Parameter owner: `nil` for a cycle step, which can't link to a cycle, so can't loop back to its own
+    init(selection: Binding<Item>, owner: BindingIdentity?, isInCycle: Bool = false) {
         self._selection = selection
         self.owner = owner
+        self.isInCycle = isInCycle
     }
 
     private var resolver: BindingLinkResolver {
-        BindingLinkResolver(keybinds: keybinds, gestures: gestures, radialMenuActions: radialMenuActions)
+        .current
     }
 
     private var directionSections: [PickerSection<Item>] {
-        PickerSection.windowDirections.map { section in
-            PickerSection(section.title, section.items.map(Item.direction))
+        PickerSection.windowDirections.compactMap { section in
+            // A cycle already repeats its steps
+            let items = isInCycle ? section.items.filter { !WindowAction($0).allowsRapidRepeat } : section.items
+            return items.isEmpty ? nil : PickerSection(section.title, items.map(Item.direction))
         }
     }
 
     private var moreSection: PickerSection<Item> {
         PickerSection(
             String(localized: "More", comment: "Section header in the action picker of the Keybinds tab"),
-            [Item.direction(.custom), .direction(.cycle)]
+            isInCycle ? [Item.direction(.custom)] : [Item.direction(.custom), .direction(.cycle)]
         )
     }
 
     private var linkSections: [PickerSection<Item>] {
         let resolver = resolver
 
-        func section(_ title: String, _ links: [BindingLink]) -> PickerSection<Item>? {
-            let items = links
-                .filter { resolver.canBeLinked($0) && !resolver.wouldLoop(linking: owner, to: $0) }
-                .map(Item.link)
+        func section(_ title: String, _ bindings: [BindingIdentity]) -> PickerSection<Item>? {
+            let items = bindings
+                .filter { identity in resolver.canBeLinked(identity) && !(owner.map { resolver.wouldLoop(linking: $0, to: identity) } ?? false) }
+                .filter { !isInCycle || resolver.canBeLinked(fromCycle: $0) }
+                .map(Item.binding)
             return items.isEmpty ? nil : PickerSection(title, items)
         }
 
         return [
             section(
                 String(localized: "Your Keybinds", comment: "Section header in the action picker, listing the user’s keybinds to link to"),
-                keybinds.map { BindingLink(.keybind, id: $0.id) }
+                resolver.keybinds.map(\.identity)
             ),
             section(
                 String(localized: "Your Gestures", comment: "Section header in the action picker, listing the user’s gestures to link to"),
-                gestures.map { BindingLink(.gesture, id: $0.id) }
+                resolver.gestures.map(\.identity)
             ),
-            // The default radial menu's actions get new ids each launch, so they can only be linked to once it's customized
-            enableRadialMenuCustomization ? section(
+            section(
                 String(localized: "Your Radial Menu", comment: "Section header in the action picker, listing the user’s radial menu actions to link to"),
-                radialMenuActions.map { BindingLink(.radialMenu, id: $0.id) }
-            ) : nil
+                resolver.radialMenuActions.map(\.identity)
+            )
         ].compactMap(\.self)
     }
 
@@ -99,7 +105,7 @@ struct ActionPickerView: View {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     PickerList(
-                        selection: pickerSelection,
+                        selection: $selection,
                         searchResults: $searchResults,
                         proxy: proxy,
                         sections: allSections
@@ -109,8 +115,8 @@ struct ActionPickerView: View {
                             case let .direction(direction):
                                 IconView(direction: direction)
                                 Text(direction.name)
-                            case let .link(link):
-                                if let action = resolver.action(for: link) {
+                            case let .binding(identity):
+                                if let action = resolver.target(of: identity)?.resolvedAction(with: resolver) {
                                     IconView(action: action)
                                     Text(action.getName())
                                         .lineLimit(1)
@@ -118,7 +124,7 @@ struct ActionPickerView: View {
 
                                 Spacer()
 
-                                BindingLinkIndicator(kind: link.kind)
+                                BindingLinkIndicator(kind: identity.kind)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -144,19 +150,6 @@ struct ActionPickerView: View {
         }
     }
 
-    /// Saves the radial menu before linking to one of its actions, so their ids stay the same after Loop relaunches
-    private var pickerSelection: Binding<Item> {
-        Binding(
-            get: { selection },
-            set: { newValue in
-                if case let .link(link) = newValue, link.kind == .radialMenu {
-                    Defaults[.radialMenuActions] = radialMenuActions
-                }
-                selection = newValue
-            }
-        )
-    }
-
     private func computeSearchResults() {
         guard !searchText.isEmpty else {
             searchResults = []
@@ -172,15 +165,46 @@ struct ActionPickerView: View {
             .compactMap { item -> (Item, Int)? in
                 let name = switch item {
                 case let .direction(direction): direction.name
-                case let .link(link): resolver.action(for: link)?.getName()
+                case let .binding(identity): resolver.target(of: identity)?.resolvedAction(with: resolver)?.getName()
                 }
 
-                return name.flatMap { DirectionPickerView.fuzzyScore($0, key) }.map { (item, $0) }
+                return name.flatMap { Self.fuzzyScore($0, key) }.map { (item, $0) }
             }
             .sorted { $0.1 < $1.1 }
             .map(\.0)
 
         searchResults = matches + moreSection.items
+    }
+
+    /// Scores how well a search pattern matches an action name. Lower scores rank higher.
+    /// - Parameters:
+    ///   - text: The action name to match against.
+    ///   - pattern: The search text entered by the user.
+    /// - Returns: `0` for a prefix match, `1` for a substring match, `2` if the pattern's
+    ///   characters appear in order within the text, or `nil` if there is no match.
+    static func fuzzyScore(_ text: String, _ pattern: String) -> Int? {
+        let text = text.lowercased()
+        let pattern = pattern.lowercased()
+
+        // Strong prefix match
+        if text.hasPrefix(pattern) { return 0 }
+
+        // Contains substring
+        if text.contains(pattern) { return 1 }
+
+        // Subsequence fuzzy match (letters appear in order)
+        var tIndex = text.startIndex
+        var pIndex = pattern.startIndex
+        while tIndex < text.endIndex, pIndex < pattern.endIndex {
+            if text[tIndex] == pattern[pIndex] {
+                pIndex = pattern.index(after: pIndex)
+            }
+            tIndex = text.index(after: tIndex)
+        }
+
+        if pIndex == pattern.endIndex { return 2 }
+
+        return nil
     }
 }
 
@@ -230,15 +254,12 @@ struct BindingLinkBadge: View {
 
 // MARK: - Selections
 
-extension RadialMenuAction.ActionType {
-    var pickerItem: ActionPickerView.Item {
-        link.map(ActionPickerView.Item.link) ?? .direction(customAction?.direction ?? .noAction)
-    }
-
-    init(_ item: ActionPickerView.Item) {
-        switch item {
-        case let .direction(direction): self = .custom(WindowAction(direction))
-        case let .link(link): self.init(link)
+extension BindingTarget {
+    /// A link that leads nowhere shows as no action
+    func pickerItem(with resolver: BindingLinkResolver) -> ActionPickerView.Item {
+        switch self {
+        case let .action(action): .direction(action.direction)
+        case let .link(link): resolver.identity(of: link).map(ActionPickerView.Item.binding) ?? .direction(.noAction)
         }
     }
 }

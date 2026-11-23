@@ -27,8 +27,12 @@ struct LoopAutomationIdentityTests {
     }
 
     @Test func repeatedStemsGetNumberedInOrder() {
-        #expect(LoopAutomationIdentity.uniqueIDs(for: ["halves", "halves", "portrait", "halves"]) == ["halves", "halves-2", "portrait", "halves-3"])
-        #expect(LoopAutomationIdentity.uniqueIDs(for: ["link", "link-2", "link"]) == ["link", "link-2", "link-3"])
+        let halves = { Keybind(target: .action(WindowAction("Halves", cycle: [.init(.leftHalf)]))) }
+        let portrait = Keybind(target: .action(WindowAction(.custom, name: "Portrait")))
+        #expect(BindingStore.ids(for: [halves(), halves(), portrait, halves()]) == ["halves", "halves-2", "portrait", "halves-3"])
+
+        let link = { Keybind(target: .link(BindingLink(.keybind, id: UUID().uuidString))) }
+        #expect(BindingStore.ids(for: [link(), Keybind(configID: "link-2"), link()]) == ["link", "link-2", "link-3"])
     }
 
     @Test func targetsParseLikeSettingsFileActions() {
@@ -140,12 +144,12 @@ struct LoopAutomationCatalogTests {
     @Test func keybindIDsComeFromNamesThenActionKeys() {
         let catalog = LoopAutomationCatalog(
             keybinds: [
-                WindowAction(.custom, keybind: [.kVK_ANSI_P], name: "Portrait"),
-                WindowAction(.custom, keybind: [], name: "Portrait"),
-                WindowAction("Halves", cycle: [.init(.leftHalf), .init(.rightHalf)]),
-                WindowAction(.leftHalf, keybind: [.kVK_LeftArrow]),
-                WindowAction(.custom, keybind: [], name: "日本語"),
-                WindowAction(.custom, keybind: [])
+                Keybind(keys: [.kVK_ANSI_P], target: .action(WindowAction(.custom, name: "Portrait"))),
+                Keybind(keys: [], target: .action(WindowAction(.custom, name: "Portrait"))),
+                Keybind(target: .action(WindowAction("Halves", cycle: [.init(.leftHalf), .init(.rightHalf)]))),
+                Keybind(keys: [.kVK_LeftArrow], target: .action(WindowAction(.leftHalf))),
+                Keybind(keys: [], target: .action(WindowAction(.custom, name: "日本語"))),
+                Keybind(keys: [], target: .action(WindowAction(.custom)))
             ],
             radialMenuActions: [],
             gestures: []
@@ -158,24 +162,25 @@ struct LoopAutomationCatalogTests {
     }
 
     @Test func radialMenuLinksPointAtTheirKeybind() {
-        let portrait = WindowAction(.custom, keybind: [.kVK_ANSI_P], name: "Portrait")
+        let portrait = Keybind(keys: [.kVK_ANSI_P], target: .action(WindowAction(.custom, name: "Portrait")))
         let catalog = LoopAutomationCatalog(
             keybinds: [portrait],
-            radialMenuActions: [.keybindReference(portrait.id), .custom(WindowAction(.maximize))],
+            radialMenuActions: [RadialMenuBinding(target: .link(BindingLink(.keybind, id: portrait.id.uuidString))), RadialMenuBinding(target: .action(WindowAction(.maximize)))],
             gestures: []
         )
 
         let bindings = catalog.radialMenuBindings
         #expect(bindings.map(\.id) == ["link", "maximize"])
         #expect(bindings[0].linkedTarget == .binding(.keybind, id: "portrait"))
-        #expect(bindings[0].action?.id == portrait.id)
+        #expect(bindings[0].action?.name == "Portrait")
+        #expect(bindings[0].action?.id == catalog.radialMenuActions[0].id)
         #expect(bindings.map(\.trigger) == ["Slot 1", "Center"])
     }
 
     @Test func linksToRemovedKeybindsSayWhy() {
         let catalog = LoopAutomationCatalog(
             keybinds: [],
-            radialMenuActions: [.keybindReference(UUID()), .custom(WindowAction(.maximize))],
+            radialMenuActions: [RadialMenuBinding(target: .link(BindingLink(.keybind, id: UUID().uuidString))), RadialMenuBinding(target: .action(WindowAction(.maximize)))],
             gestures: []
         )
 
@@ -188,10 +193,10 @@ struct LoopAutomationCatalogTests {
     @Test func namesWithoutLatinLettersFallBackToTheActionKey() {
         let catalog = LoopAutomationCatalog(
             keybinds: [
-                WindowAction("上側サイクル", cycle: [.init(.topHalf), .init(.topThird)]),
-                WindowAction("右側サイクル", cycle: [.init(.rightHalf), .init(.rightThird)])
+                Keybind(target: .action(WindowAction("上側サイクル", cycle: [.init(.topHalf), .init(.topThird)]))),
+                Keybind(target: .action(WindowAction("右側サイクル", cycle: [.init(.rightHalf), .init(.rightThird)])))
             ],
-            radialMenuActions: [.custom(WindowAction("上側サイクル", cycle: [.init(.topHalf)]))],
+            radialMenuActions: [RadialMenuBinding(target: .action(WindowAction("上側サイクル", cycle: [.init(.topHalf)])))],
             gestures: []
         )
 
@@ -205,8 +210,8 @@ struct LoopAutomationCatalogTests {
             radialMenuActions: [],
             gestures: [
                 GestureBinding(fingerCount: 3, kind: .radialMenu, action: .radialMenuActions),
-                GestureBinding(fingerCount: 3, kind: .swipeLeft, action: .singleAction(.custom(WindowAction(.leftHalf))), activationZone: .anywhere),
-                GestureBinding(fingerCount: 4, kind: nil, action: .singleAction(.custom(WindowAction(.leftHalf))))
+                GestureBinding(fingerCount: 3, kind: .swipeLeft, action: .singleAction(.action(WindowAction(.leftHalf))), activationZone: .anywhere),
+                GestureBinding(fingerCount: 4, kind: nil, action: .singleAction(.action(WindowAction(.leftHalf))))
             ]
         )
 
