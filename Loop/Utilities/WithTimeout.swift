@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import os
 
 /// Returns `nil` if `operation` doesn't finish in time. It isn't cancelled, so it still completes after the timeout.
 /// Cancelling could stop a resize partway through.
@@ -32,24 +33,23 @@ func withTimeout<T: Sendable>(
     }
 }
 
-private final class TimeoutRace<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T?, Never>?
+private final class TimeoutRace<T: Sendable>: Sendable {
+    private let continuation: OSAllocatedUnfairLock<CheckedContinuation<T?, Never>?>
 
     init(_ continuation: CheckedContinuation<T?, Never>) {
-        self.continuation = continuation
+        self.continuation = OSAllocatedUnfairLock(initialState: continuation)
     }
 
+    /// Takes the continuation under the lock and resumes it after, so resuming never runs while the lock is held
     @discardableResult
     func finish(with value: T?) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard let continuation else {
+        guard let continuation = continuation.withLock({ state in
+            defer { state = nil }
+            return state
+        }) else {
             return false
         }
 
-        self.continuation = nil
         continuation.resume(returning: value)
         return true
     }
